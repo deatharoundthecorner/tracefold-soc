@@ -62,3 +62,22 @@ def review(db,space,aid,status,note,version):
         if not db.execute('UPDATE alerts SET status=?,note=?,version=version+1 WHERE space=? AND id=? AND version=?',(status,note,space,aid,version)).rowcount:
             raise RuntimeError("This finding changed. Reload the finding before saving.")
         db.execute('INSERT INTO history VALUES (?,?,?,?,?,?)',(space,aid,now(),status,note,version+1))
+
+def activity_bins(db, space):
+    # Timestamps are stored in normalized UTC. Drop subseconds before converting
+    # to epoch seconds so rounding cannot move a record into the next bucket.
+    latest = db.execute("SELECT strftime('%s', substr(max(stamp),1,19)) FROM events WHERE space=?",
+                        (space,)).fetchone()[0]
+    if latest is None:
+        return []
+    start = (int(latest)//600 - 11)*600
+    bins = [dict(start=start+i*600, success=0, failure=0) for i in range(12)]
+    rows = db.execute("""
+        SELECT (CAST(strftime('%s',substr(stamp,1,19)) AS INTEGER)-?)/600 AS bucket,
+               outcome, count(*) AS n
+        FROM events WHERE space=? AND stamp >= strftime('%Y-%m-%dT%H:%M:%S',?,'unixepoch')
+        GROUP BY bucket,outcome
+    """, (start, space, start))
+    for bucket,outcome,n in rows:
+        bins[bucket][outcome] = n
+    return bins

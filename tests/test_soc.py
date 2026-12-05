@@ -77,6 +77,18 @@ class Desk(unittest.TestCase):
             self.assertEqual(runner.call_args.args[0],44)
         self.assertEqual(self.db.execute("select count(*) from events").fetchone()[0],5)
         self.assertEqual(self.db.execute("select value from settings where key='cursor'").fetchone()[0],'44')
+    def test_activity_before_epoch_and_calendar_limits(self):
+        for day,time in [('1969-12-31','23:59:59.999999'),('0001-01-01','00:00:00'),('9999-12-31','23:59:59.999999')]:
+            data=json.dumps({'timestamp':day+'T'+time+'Z','host':'old','user':'u','outcome':'success'}).encode()
+            records,_=read_records(data,'archive','jsonl')
+            ingest(self.db,'work',records)
+            if day.startswith('0001'):
+                self.db.execute("DELETE FROM events WHERE stamp LIKE '1969%'")
+                self.db.commit()
+            bins=server.activity_bins(self.db,'work')
+            self.assertEqual(len(bins),12)
+            self.assertEqual([b['success'] for b in bins],[0]*11+[1])
+
     def test_http_origin_host_and_import(self):
         srv=server.Server(('127.0.0.1',0),server.Handler);srv.authority='127.0.0.1:'+str(srv.server_port);srv.dbpath=self.path;srv.monitor=server.Monitor(self.path,False)
         Thread(target=srv.serve_forever,daemon=True).start()

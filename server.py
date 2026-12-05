@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from windows_events import read_batch, CollectionError
 from signins import read_records, RULES
-from store import connect, init, ingest, alerts, case, review, now
+from store import connect, init, ingest, alerts, case, review, now, activity_bins
 
 ROOT=Path(__file__).resolve().parent
 ASSETS={'/':'index.html','/ui.js':'ui.js','/style.css':'style.css',
@@ -80,17 +80,7 @@ class Handler(BaseHTTPRequestHandler):
                 if url.path=='/api/overview':
                     db.execute('BEGIN')
                     counts=dict(db.execute("SELECT count(*) AS events,coalesce(sum(outcome='failure'),0) AS failures FROM events WHERE space=?",(space,)).fetchone())
-                    # Twelve ten-minute buckets ending with the latest event's bucket.
-                    latest=db.execute('SELECT max(stamp) FROM events WHERE space=?',(space,)).fetchone()[0]
-                    activity=[]
-                    if latest:
-                        from datetime import datetime,timezone
-                        stop=int(datetime.fromisoformat(latest.replace('Z','+00:00')).timestamp())//600*600+600
-                        start=stop-7200
-                        activity=[dict(start=start+i*600,success=0,failure=0) for i in range(12)]
-                        lower=datetime.fromtimestamp(start,timezone.utc).isoformat(timespec='microseconds').replace('+00:00','Z')
-                        for bucket,outcome,n in db.execute("SELECT CAST(strftime('%s',substr(stamp,1,19)) AS INTEGER)/600,outcome,count(*) FROM events WHERE space=? AND stamp>=? GROUP BY 1,2",(space,lower)):
-                            activity[bucket-start//600][outcome]=n
+                    activity=activity_bins(db,space)
                     return self.output(200,dict(activity=activity,counts=counts,alerts=alerts(db,space),collector=self.server.monitor.info,rules=RULES))
                 if url.path=='/api/events':
                     term=arg('q')[:256].lower();page=max(0,int(arg('page','0')))
